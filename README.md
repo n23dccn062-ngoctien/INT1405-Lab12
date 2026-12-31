@@ -42,7 +42,7 @@ Bài thực hành kết hợp hai mô hình lưu trữ tệp phân tán tiêu bi
 
 | Khái niệm | Vai trò trong bài |
 |---|---|
-| Opaque File Handle & VFS Lookup | Server ánh xạ đường dẫn `/docs/file.txt` sang handle dạng `0x...` tạo từ `volume_id`, `inode`, `generation`; mọi RPC sau đó dùng trực tiếp handle này. |
+| Opaque File Handle & VFS Lookup | Server ánh xạ đường dẫn `/docs/file.txt` sang handle dạng `0x...` tạo từ `volume_id`, `inode`, `generation`; các RPC thao tác tệp sau đó dùng trực tiếp handle này. |
 | Attribute TTL Validation | Client lưu bản sao tệp kèm `mtime` và thời điểm đọc. Khi hết TTL, client gửi `GETATTR` kiểm tra lại `mtime` trước khi dùng tiếp cache. |
 | Close-to-Open Consistency | Thay đổi được giữ cục bộ ở client (`write_local`) và chỉ đẩy về server khi đóng tệp (`close_file`), tạo ra `mtime` mới cho các client khác kiểm tra khi mở hoặc hết TTL. |
 | HDFS Chunk Slicing & 2x Replication | Tệp được cắt thành nhiều chunk lưu trên 2 trong 3 thư mục `DataNode_1..3` thật trên đĩa, kèm checksum `CRC-32` cho từng chunk. |
@@ -86,13 +86,13 @@ sequenceDiagram
 | Giao thức RPC qua TCP | `dfs_rpc.py` (`RPCEndpoint`, `ThreadingRPCServer`, `call`) | Đóng gói khung 4 byte độ dài + JSON UTF-8, phục vụ đa luồng cho 3 client kết nối đồng thời. |
 | Máy chủ VFS & HDFS Master | `dfs_server.py` (`DFSMetadataServer`) | Quản lý `vfs_table`, `inodes`, cắt chunk 16 byte, ghi `chunk_<id>.bin` vào `DataNode_1..3`, dọn chunk cũ khi ghi đè và xử lý `fail_datanode`. |
 | Client NFS/HDFS | `dfs_client.py` (`DFSClient`, `CachedEntry`) | Thực hiện `lookup`, `open_file`, `read` (kiểm tra TTL & `mtime`), `write_local`, `close_file` và `write_and_close`. |
-| Kịch bản và kiểm thử | `demo.py`, `test_lab12.py` | Chạy kịch bản kết hợp 3 client + sự cố `DataNode_2` và 5 bộ kiểm thử tự động. |
+| Kịch bản và kiểm thử | `demo.py`, `test_lab12.py` | Chạy kịch bản kết hợp 3 client + sự cố `DataNode_2` và 9 bộ kiểm thử tự động. |
 
 ## 5. Thiết kế giao thức và đánh đổi lưu trữ
 
 Mỗi lời gọi RPC dùng cấu trúc JSON `{"method": ..., "params": {...}}` bọc trong khung 4 byte big-endian (tối đa 1 MiB) qua TCP:
 
-- **`lookup(path, create)`:** Trả về handle mờ `0x...` (6 ký tự hex viết hoa lấy từ SHA-256 của `volume_id:inode:generation`), `mtime`, `size` và danh sách `chunk_ids`.
+- **`lookup(path, create)`:** Trả về handle mờ `0x...` (6 ký tự hex viết hoa lấy từ SHA-256 của `volume_id:inode:generation`), `mtime`, `size` và danh sách `chunk_ids`. Nếu mã đã được cấp, server tăng `generation` rồi thử lại.
 - **`getattr(handle)` & `read(handle)`:** `getattr` trả về metadata nhẹ để client đối chiếu `mtime` khi hết TTL mà không phải truyền lại nội dung; `read` ghép lần lượt từng chunk từ các DataNode đang sống sau khi kiểm tra khớp `CRC-32`.
 - **`write(handle, data)`:** Cắt dữ liệu UTF-8 theo `chunk_size` (mặc định 16 byte trong mô phỏng), lưu 2 bản sao mỗi chunk vào 2 DataNode còn sống (xoay vòng chỉ số để phân tán đều), tăng `mtime` và xóa các chunk cũ bị ghi đè.
 
@@ -100,8 +100,8 @@ Mỗi lời gọi RPC dùng cấu trúc JSON `{"method": ..., "params": {...}}` 
 
 ## 6. Công nghệ sử dụng
 
-- **Python 3.10+ (thư viện chuẩn):** `socket`, `socketserver`, `threading`, `json`, `hashlib`, `zlib`, `tempfile`, `time`, `unittest`.
-- **GitHub Actions:** Kiểm thử tự động trên macOS qua `.github/workflows/macos.yml`.
+- **Python 3.10+ (thư viện chuẩn):** `multiprocessing`, `concurrent.futures`, `socket`, `socketserver`, `threading`, `json`, `hashlib`, `zlib`, `tempfile`, `time`, `unittest`.
+- **GitHub Actions:** Chạy demo và unittest với Python 3.12 trên Ubuntu qua `.github/workflows/macos.yml`.
 
 ## 7. Cấu trúc thư mục
 
@@ -111,11 +111,11 @@ INT1405-Lab12/
 ├── dfs_server.py            # VFS lookup, opaque handle, chunk 2x và phục hồi DataNode
 ├── dfs_client.py            # DFSClient với bộ nhớ đệm Close-to-Open và TTL
 ├── demo.py                  # Chạy minh họa 3 client qua socket và sự cố DataNode_2
-├── test_lab12.py            # 5 kiểm thử NFS handle, TTL, Close-to-Open và HDFS 2x
+├── test_lab12.py            # 9 kiểm thử NFS handle, TTL, Close-to-Open và HDFS 2x
 ├── results/
 │   ├── demo_trace.txt       # Nhật ký chạy demo.py
-│   └── unit_tests.txt       # Nhật ký chạy 5 kiểm thử
-├── screenshots/             # 3 ảnh chụp màn hình nền đen chữ trắng
+│   └── unit_tests.txt       # Nhật ký chạy 9 kiểm thử
+├── screenshots/             # 4 ảnh chụp kết quả trong terminal
 ├── Cau_hoi_lecture12.pdf    # Bài làm câu hỏi cuối Lecture 12
 ├── .github/workflows/macos.yml
 └── README.md
@@ -137,21 +137,33 @@ cd INT1405-Lab12
 | Chạy toàn bộ mô phỏng | `py demo.py` | `python3 demo.py` |
 | Chạy kiểm thử | `py -m unittest -v` | `python3 -m unittest -v` |
 
+Demo khởi động một tiến trình server và ba tiến trình client bằng `spawn`. Dòng đầu nhật ký ghi PID của từng tiến trình. Mỗi client giữ cache riêng và gửi RPC qua TCP. Tiến trình chính điều phối thứ tự các thao tác để dễ theo dõi. `OPEN` sử dụng RPC `read`; `CLOSE` có bản sửa sử dụng RPC `write`.
+
 Server tự mở cổng TCP loopback trống và tạo các thư mục `DataNode_1`, `DataNode_2`, `DataNode_3` trong `TemporaryDirectory`, sau đó tự dọn sạch khi đóng server.
 
 ## 10. Kết quả thực nghiệm
 
 ### Phần 1. NFS File Handle, Close-to-Open và kiểm tra TTL
 
-`CLIENT_1` tra cứu `/docs/file.txt` nhận handle `0x9B4E3F`, ghi `'Initial v1'` (`mtime=17000050`), mở tệp và đọc trúng cache trong lúc TTL `0.2s` còn hạn. `CLIENT_2` sửa cục bộ thành `'Updated by CLIENT_2'` rồi gọi `CLOSE` đẩy lên server (`mtime=17000100`, `chunks=[103, 104]`). Sau khi chờ quá `0.25s`, `CLIENT_1` gọi `READ`, phát hiện `17000100 != 17000050`, hủy cache cũ và đọc đúng `'Updated by CLIENT_2'`.
+`CLIENT_1` tra cứu `/docs/file.txt` nhận handle `0x9B4E3F`, ghi `'Initial v1'` (`mtime=17000050`), mở tệp và đọc trúng cache trong lúc TTL `0.2s` còn hạn. `CLIENT_2` sửa cục bộ thành `'Updated by CLIENT_2'` rồi gọi `CLOSE` đẩy lên server (`mtime=17000100`, `chunks=[103, 104]`). Sau khi chờ `0.25s`, `CLIENT_1` gọi `READ`, phát hiện `17000100 != 17000050`, hủy cache cũ và đọc đúng `'Updated by CLIENT_2'`.
 
 ![Trace NFS File Handle và Close-to-Open TTL](screenshots/01_nfs_close_to_open.png)
 
 ### Phần 2. HDFS cắt chunk 2x và phục hồi khi DataNode_2 gặp sự cố
 
-`CLIENT_3` ghi `/data/report.log` dài 42 byte, được cắt thành 3 chunk (`106`, `107`, `108`) nhân bản 2x trên 3 DataNode. Khi gọi `fail_datanode('DataNode_2')`, Master phát hiện và tái nhân bản đủ 4 chunk bị thiếu (`103`, `104`, `106`, `107`) giữa `DataNode_1` và `DataNode_3`, giữ toàn bộ 5 chunk đang hoạt động ở mức 2 bản sao. Sau sự cố, `CLIENT_1` đọc lại nguyên vẹn chuỗi `'HDFS-Block-01--HDFS-Block-02--HDFS-Block-03'`.
+`CLIENT_3` ghi `/data/report.log` dài 43 byte, được cắt thành 3 chunk (`106`, `107`, `108`) nhân bản 2x trên 3 DataNode. Khi gọi `fail_datanode('DataNode_2')`, Master phát hiện và tái nhân bản đủ 4 chunk bị thiếu (`103`, `104`, `106`, `107`) giữa `DataNode_1` và `DataNode_3`, giữ toàn bộ 5 chunk đang hoạt động ở mức 2 bản sao. Sau sự cố, `CLIENT_1` đọc lại nguyên vẹn chuỗi `'HDFS-Block-01--HDFS-Block-02--HDFS-Block-03'`.
 
 ![Trace HDFS cắt chunk và phục hồi DataNode](screenshots/02_hdfs_replication_recovery.png)
+
+### Hai client cùng sửa một tệp
+
+C1 và C2 mở cùng phiên bản. C1 giữ bản nháp trong cache, còn C2 đóng tệp trước. Khi C1 đóng, server kiểm tra `expected_mtime` dưới cùng khóa với thao tác ghi và báo xung đột. Sau khi hết TTL, C1 vẫn đọc được bản nháp; C3 mở tệp qua TCP và thấy dữ liệu C2 đã lưu.
+
+Khi đọc chunk, server thử bản sao kế tiếp nếu tệp bị thiếu hoặc sai CRC-32. Khi DataNode quay lại, server rà các chunk thiếu bản sao rồi chép từ nguồn đã kiểm tra checksum. Nếu cả hai bản sao đều mất, hệ số nhân bản 2 không đủ để khôi phục dữ liệu.
+
+![Hai client cùng sửa một tệp](screenshots/04_dirty_cache.png)
+
+Các ảnh chụp terminal hiển thị từng đoạn của [nhật ký demo](results/demo_trace.txt) và [nhật ký kiểm thử](results/unit_tests.txt).
 
 ### Kết quả unittest
 
@@ -159,7 +171,7 @@ Server tự mở cổng TCP loopback trống và tạo các thư mục `DataNode
 
 ## 11. Kiểm thử và xử lý ngoại lệ
 
-Bộ [5 kiểm thử](test_lab12.py) sử dụng kết nối TCP socket thật và `FakeClock` để kiểm soát chính xác thời điểm hết hạn TTL ([log kiểm thử](results/unit_tests.txt) · [Workflow macOS](.github/workflows/macos.yml)):
+Bộ [9 kiểm thử](test_lab12.py) sử dụng kết nối TCP socket thật và `FakeClock` để kiểm soát chính xác thời điểm hết hạn TTL ([log kiểm thử](results/unit_tests.txt) · [Workflow CI](.github/workflows/macos.yml)):
 
 | Mã | Nội dung kiểm thử | Mong đợi | Trạng thái |
 |---|---|---|---|
@@ -168,6 +180,10 @@ Bộ [5 kiểm thử](test_lab12.py) sử dụng kết nối TCP socket thật v
 | TC03 | Đọc trong TTL, hết TTL nhưng `mtime` không đổi, hết TTL khi `mtime` đổi | Hit cache -> giữ cache -> hủy cache và tải dữ liệu mới | Đạt |
 | TC04 | Ghi 18 byte với `chunk_size=8` và kiểm tra file thật trên đĩa | Chia đúng 3 chunk (`8, 8, 2`), mỗi chunk tồn tại đủ 2 file `.bin` trên 2 DataNode | Đạt |
 | TC05 | Đánh sập `DataNode_2` rồi sập tiếp `DataNode_1` | Sau mất 1 node phục hồi 2x và đọc nguyên vẹn + `CRC-32`; mất 2 node từ chối ghi mới | Đạt |
+| TC06 | Cache còn bản sửa, hết TTL và có client khác đóng trước | Giữ bản nháp, báo xung đột, bảo toàn bản trên server | Đạt |
+| TC07 | Hai DataNode lần lượt dừng, một node hoạt động trở lại | Đọc được dữ liệu còn lại và phục hồi đủ 2 bản sao | Đạt |
+| TC08 | Mất tệp chunk thứ nhất, sau đó làm hỏng bản thứ hai | Đọc từ bản lành; báo lỗi khi hết bản hợp lệ | Đạt |
+| TC09 | Hai đường dẫn gặp cùng mã handle ứng viên | Cấp handle khác và giữ nguyên nội dung tệp đầu | Đạt |
 
 *Giới hạn mô phỏng:* Kích thước chunk đặt nhỏ (16 byte trong demo, 8 byte trong test) để quan sát việc chia khối dễ dàng trên văn bản ngắn; toàn bộ quá trình đọc/ghi chunk đi qua thư mục DataNode trên ổ đĩa tạm và dọn dẹp ngay khi kết thúc phiên chạy.
 

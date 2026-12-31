@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import patch
 
 from dfs_client import DFSClient
 from dfs_rpc import RPCError, call
@@ -110,3 +111,50 @@ class DFSLab12Test(unittest.TestCase):
         call(self.server.address, "fail_datanode", {"datanode": "DataNode_1"})
         with self.assertRaises(RPCError):
             self.c1.write_and_close(fh, "fail-write")
+
+    def test_dirty_cache_survives_expiry_reopen_and_write_conflict(self):
+        fh = self.c1.lookup("/draft", create=True)
+        self.c1.write_local(fh, "local draft")
+        self.c2.write_and_close(fh, "published")
+        self.clock.advance(12)
+        self.assertEqual(self.c1.read(fh), "local draft")
+        self.assertEqual(self.c1.open_file(fh), "local draft")
+        with self.assertRaisesRegex(RPCError, "Write conflict"):
+            self.c1.close_file(fh)
+        self.assertTrue(self.c1.cache[fh].dirty)
+        self.assertEqual(self.c1.read(fh), "local draft")
+        self.assertEqual(self.c3.open_file(fh), "published")
+
+    def test_repair_after_second_failure_and_return(self):
+        fh = self.c1.lookup("/recover", create=True)
+        data = "Tiếng Việt qua nhiều chunk"
+        self.c1.write_and_close(fh, data)
+        for node in ("DataNode_2", "DataNode_1"):
+            call(self.server.address, "fail_datanode", {"datanode": node})
+        self.assertEqual(self.c2.open_file(fh), data)
+        result = call(self.server.address, "recover_datanode", {"datanode": "DataNode_2"})
+        self.assertTrue(result["repairs"])
+        for chunk in call(self.server.address, "status")["chunks"].values():
+            self.assertEqual(set(chunk["replicas"]), {"DataNode_2", "DataNode_3"})
+        self.assertEqual(self.c3.open_file(fh), data)
+
+    def test_missing_then_corrupt_replica(self):
+        fh = self.c1.lookup("/verify", create=True)
+        res = self.c1.write_and_close(fh, "hello")
+        cid, nodes = next(iter(res["chunk_replicas"].items()))
+        paths = [os.path.join(self.server.datanodes[n]["dir"], f"chunk_{cid}.bin") for n in nodes]
+        os.remove(paths[0])
+        self.assertEqual(self.c2.open_file(fh), "hello")
+        with open(paths[1], "wb") as stream:
+            stream.write(b"wrong")
+        with self.assertRaisesRegex(RPCError, "unavailable or corrupted"):
+            self.c3.open_file(fh)
+
+    def test_handle_collision_preserves_first_file(self):
+        first = self.c1.lookup("/first", create=True)
+        self.c1.write_and_close(first, "one")
+        with patch.object(self.server, "_make_handle", side_effect=[first, "0xABCDEF"]):
+            second = self.c2.lookup("/second", create=True)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.c3.open_file(first), "one")
+        self.assertEqual(self.c3.open_file(second), "")

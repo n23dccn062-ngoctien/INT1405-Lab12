@@ -84,6 +84,15 @@ class DFSMetadataServer:
         with open(path, "rb") as f:
             return f.read()
 
+    def _verified_chunk(self, dn, cid):
+        try:
+            data = self._read_chunk_from_dn(dn, cid)
+        except FileNotFoundError:
+            return None
+        if zlib.crc32(data) == self.chunks[cid]["checksum"]:
+            return data
+        return None
+
     def _store_chunks(self, payload_bytes):
         if not payload_bytes:
             slices = [b""]
@@ -122,13 +131,17 @@ class DFSMetadataServer:
                     raise FileNotFoundError(f"path not found: {path}")
                 inode = self._next_inode
                 self._next_inode += 1
-                handle = self._make_handle(volume_id=1, inode=inode, generation=1)
+                generation = 1
+                handle = self._make_handle(1, inode, generation)
+                while handle in self.inodes:
+                    generation += 1
+                    handle = self._make_handle(1, inode, generation)
                 chunk_ids = self._store_chunks(b"")
                 self.vfs_table[path] = handle
                 self.inodes[handle] = {
                     "path": path,
                     "inode": inode,
-                    "generation": 1,
+                    "generation": generation,
                     "mtime": self.mtime_clock,
                     "size": 0,
                     "chunk_ids": chunk_ids,
@@ -167,8 +180,8 @@ class DFSMetadataServer:
                 part = None
                 for dn in cinfo["replicas"]:
                     if self.datanodes[dn]["alive"]:
-                        candidate = self._read_chunk_from_dn(dn, cid)
-                        if zlib.crc32(candidate) == cinfo["checksum"]:
+                        candidate = self._verified_chunk(dn, cid)
+                        if candidate is not None:
                             part = candidate
                             break
                 if part is None:
@@ -182,11 +195,15 @@ class DFSMetadataServer:
                 "chunk_ids": list(meta["chunk_ids"]),
             }
 
-    def write(self, handle, data, mtime_step=50):
+    def write(self, handle, data, mtime_step=50, expected_mtime=None):
         with self._lock:
             meta = self.inodes.get(handle)
             if meta is None:
                 raise FileNotFoundError(f"invalid handle: {handle}")
+            if expected_mtime is not None and expected_mtime != meta["mtime"]:
+                raise ValueError(f"Write conflict: expected mtime {expected_mtime}, current {meta['mtime']}")
+            if type(mtime_step) is not int or mtime_step < 1:
+                raise ValueError("mtime_step must be a positive integer")
             old_chunks = list(meta["chunk_ids"])
             raw = data.encode("utf-8")
             chunk_ids = self._store_chunks(raw)
@@ -217,25 +234,34 @@ class DFSMetadataServer:
             # Xóa dữ liệu cục bộ để mô phỏng mất ổ đĩa / node hỏng hoàn toàn.
             shutil.rmtree(self.datanodes[datanode]["dir"], ignore_errors=True)
 
-            recovered = []
-            alive = self._alive_datanodes()
-            for cid, cinfo in self.chunks.items():
-                if datanode in cinfo["replicas"]:
-                    cinfo["replicas"].remove(datanode)
-                    if len(cinfo["replicas"]) < self.replication_factor and cinfo["replicas"]:
-                        src = cinfo["replicas"][0]
-                        candidates = [dn for dn in alive if dn not in cinfo["replicas"]]
-                        if candidates:
-                            dst = candidates[0]
-                            raw = self._read_chunk_from_dn(src, cid)
-                            self._write_chunk_to_dn(dst, cid, raw)
-                            cinfo["replicas"].append(dst)
-                            self.log(
-                                f"[HDFS_MASTER] {datanode} failed! Re-replicating Chunk {cid} "
-                                f"from {src} to {dst} (2x restored)."
-                            )
-                            recovered.append({"chunk_id": cid, "from": src, "to": dst, "replicas": list(cinfo["replicas"])})
-            return {"failed": datanode, "recovered": recovered}
+            for info in self.chunks.values():
+                if datanode in info["replicas"]:
+                    info["replicas"].remove(datanode)
+            return {"failed": datanode, "recovered": self._repair_chunks()}
+
+    def _repair_chunks(self):
+        repairs = []
+        alive = self._alive_datanodes()
+        for cid, info in self.chunks.items():
+            replicas = info["replicas"]
+            if len(replicas) >= self.replication_factor:
+                continue
+            for src in replicas:
+                raw = self._verified_chunk(src, cid)
+                if raw is not None:
+                    break
+            else:
+                continue
+            for dst in alive:
+                if dst in replicas:
+                    continue
+                self._write_chunk_to_dn(dst, cid, raw)
+                replicas.append(dst)
+                self.log(f"[HDFS_MASTER] Chunk {cid}: {src} -> {dst} ({len(replicas)}x restored).")
+                repairs.append({"chunk_id": cid, "from": src, "to": dst, "replicas": list(replicas)})
+                if len(replicas) == self.replication_factor:
+                    break
+        return repairs
 
     def recover_datanode(self, datanode):
         with self._lock:
@@ -243,7 +269,7 @@ class DFSMetadataServer:
                 raise ValueError(f"unknown DataNode: {datanode}")
             os.makedirs(self.datanodes[datanode]["dir"], exist_ok=True)
             self.datanodes[datanode]["alive"] = True
-            return {"recovered": datanode}
+            return {"recovered": datanode, "repairs": self._repair_chunks()}
 
     def status(self):
         with self._lock:

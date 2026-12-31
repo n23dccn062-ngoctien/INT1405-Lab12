@@ -1,10 +1,14 @@
 test_close_to_open_buffering_and_flush (test_lab12.DFSLab12Test.test_close_to_open_buffering_and_flush) ... ok
+test_dirty_cache_survives_expiry_reopen_and_write_conflict (test_lab12.DFSLab12Test.test_dirty_cache_survives_expiry_reopen_and_write_conflict) ... ok
+test_handle_collision_preserves_first_file (test_lab12.DFSLab12Test.test_handle_collision_preserves_first_file) ... ok
 test_hdfs_chunk_slicing_and_2x_replication_on_disk (test_lab12.DFSLab12Test.test_hdfs_chunk_slicing_and_2x_replication_on_disk) ... ok
 test_hdfs_datanode_failure_recovery_and_checksum (test_lab12.DFSLab12Test.test_hdfs_datanode_failure_recovery_and_checksum) ... ok
+test_missing_then_corrupt_replica (test_lab12.DFSLab12Test.test_missing_then_corrupt_replica) ... ok
 test_nfs_opaque_file_handle_and_vfs_lookup (test_lab12.DFSLab12Test.test_nfs_opaque_file_handle_and_vfs_lookup) ... ok
+test_repair_after_second_failure_and_return (test_lab12.DFSLab12Test.test_repair_after_second_failure_and_return) ... ok
 test_ttl_expiration_and_cache_invalidation (test_lab12.DFSLab12Test.test_ttl_expiration_and_cache_invalidation) ... ok
 
 ----------------------------------------------------------------------
-Ran 5 tests in 0.463s
+Ran 9 tests in 0.480s
 
 OK

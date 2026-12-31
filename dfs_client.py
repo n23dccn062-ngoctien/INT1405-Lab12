@@ -30,6 +30,9 @@ class DFSClient:
         return handle
 
     def open_file(self, handle):
+        entry = self.cache.get(handle)
+        if entry is not None and entry.dirty:
+            return entry.data
         res = call(self.server_address, "read", {"handle": handle})
         self.cache[handle] = CachedEntry(res["data"], res["mtime"], self.clock())
         self.log(
@@ -42,6 +45,8 @@ class DFSClient:
         if entry is None:
             return self.open_file(handle)
 
+        if entry.dirty:
+            return entry.data
         age = self.clock() - entry.cached_at
         if age < self.ttl:
             self.log(
@@ -68,7 +73,8 @@ class DFSClient:
     def write_local(self, handle, data):
         entry = self.cache.get(handle)
         if entry is None:
-            entry = CachedEntry(data, 0, self.clock())
+            attrs = call(self.server_address, "getattr", {"handle": handle})
+            entry = CachedEntry(data, attrs["mtime"], self.clock())
             self.cache[handle] = entry
         else:
             entry.data = data
@@ -80,7 +86,9 @@ class DFSClient:
         if entry is None or not entry.dirty:
             self.log(f"[{self.client_id}] CLOSE FileHandle {handle} (no dirty buffers).")
             return None
-        res = call(self.server_address, "write", {"handle": handle, "data": entry.data})
+        res = call(self.server_address, "write", {
+            "handle": handle, "data": entry.data, "expected_mtime": entry.mtime,
+        })
         entry.mtime = res["mtime"]
         entry.cached_at = self.clock()
         entry.dirty = False
@@ -92,9 +100,5 @@ class DFSClient:
 
     def write_and_close(self, handle, data):
         """Ghi và đóng ngay theo mô hình Close-to-Open."""
-        res = call(self.server_address, "write", {"handle": handle, "data": data})
-        self.cache[handle] = CachedEntry(data, res["mtime"], self.clock())
-        self.log(
-            f"[{self.client_id}] WRITE FileHandle {handle} -> Modified server file (mtime={res['mtime']})."
-        )
-        return res
+        self.write_local(handle, data)
+        return self.close_file(handle)
