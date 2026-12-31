@@ -1,0 +1,14 @@
+name: Lab 12 on macOS
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest -v
+      - run: python3 demo.py

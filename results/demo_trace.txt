@@ -1,0 +1,32 @@
+VFS/HDFS Metadata Server listening on ('127.0.0.1', 51214)
+
+1. NFS File Handle, Close-to-Open & TTL Cache Validation
+[CLIENT_1] LOOKUP path='/docs/file.txt' -> Obtained FileHandle 0x9B4E3F.
+[CLIENT_1] WRITE FileHandle 0x9B4E3F -> Modified server file (mtime=17000050).
+[CLIENT_1] OPEN -> Fetched Attributes (mtime=17000050). Cached locally.
+[CLIENT_1] READ -> Cache HIT (TTL valid, mtime=17000050) -> 'Initial v1'
+[CLIENT_2] LOOKUP path='/docs/file.txt' -> Obtained FileHandle 0x9B4E3F.
+[CLIENT_2] OPEN -> Fetched Attributes (mtime=17000050). Cached locally.
+[CLIENT_2] WRITE (buffered locally) FileHandle 0x9B4E3F -> 'Updated by CLIENT_2'
+[CLIENT_2] CLOSE -> Flushed dirty buffer to server (FileHandle 0x9B4E3F, mtime=17000100, chunks=[103, 104]).
+[CLIENT_1] READ -> TTL expired. Re-validated mtime (17000100 != 17000050). Local cache invalidated!
+[CLIENT_1] Observed fresh data after invalidation: 'Updated by CLIENT_2'
+
+2. HDFS Chunk Slicing (2x Replication) & DataNode Failure Recovery
+[CLIENT_3] LOOKUP path='/data/report.log' -> Obtained FileHandle 0x572C73.
+[CLIENT_3] WRITE FileHandle 0x572C73 -> Modified server file (mtime=17000150).
+Sliced into chunks: {'106': ['DataNode_2', 'DataNode_3'], '107': ['DataNode_1', 'DataNode_2'], '108': ['DataNode_3', 'DataNode_1']}
+[HDFS_MASTER] DataNode_2 failed! Re-replicating Chunk 103 from DataNode_3 to DataNode_1 (2x restored).
+[HDFS_MASTER] DataNode_2 failed! Re-replicating Chunk 104 from DataNode_1 to DataNode_3 (2x restored).
+[HDFS_MASTER] DataNode_2 failed! Re-replicating Chunk 106 from DataNode_3 to DataNode_1 (2x restored).
+[HDFS_MASTER] DataNode_2 failed! Re-replicating Chunk 107 from DataNode_1 to DataNode_3 (2x restored).
+Recovered chunks count: 4
+[CLIENT_1] OPEN -> Fetched Attributes (mtime=17000150). Cached locally.
+[CLIENT_1] Read reassembled file after DataNode_2 failure: 'HDFS-Block-01--HDFS-Block-02--HDFS-Block-03'
+
+Alive DataNodes: ['DataNode_1', 'DataNode_3']
+Chunk 103 -> replicas=['DataNode_3', 'DataNode_1'], size=16B
+Chunk 104 -> replicas=['DataNode_1', 'DataNode_3'], size=3B
+Chunk 106 -> replicas=['DataNode_3', 'DataNode_1'], size=16B
+Chunk 107 -> replicas=['DataNode_1', 'DataNode_3'], size=16B
+Chunk 108 -> replicas=['DataNode_3', 'DataNode_1'], size=11B

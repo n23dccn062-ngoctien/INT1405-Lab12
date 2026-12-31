@@ -1,0 +1,10 @@
+test_close_to_open_buffering_and_flush (test_lab12.DFSLab12Test.test_close_to_open_buffering_and_flush) ... ok
+test_hdfs_chunk_slicing_and_2x_replication_on_disk (test_lab12.DFSLab12Test.test_hdfs_chunk_slicing_and_2x_replication_on_disk) ... ok
+test_hdfs_datanode_failure_recovery_and_checksum (test_lab12.DFSLab12Test.test_hdfs_datanode_failure_recovery_and_checksum) ... ok
+test_nfs_opaque_file_handle_and_vfs_lookup (test_lab12.DFSLab12Test.test_nfs_opaque_file_handle_and_vfs_lookup) ... ok
+test_ttl_expiration_and_cache_invalidation (test_lab12.DFSLab12Test.test_ttl_expiration_and_cache_invalidation) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.463s
+
+OK
