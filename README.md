@@ -1,4 +1,4 @@
-# Lab 12 · Distributed File Systems — NFS / HDFS Simulator
+# Lab 12 · Hệ thống tệp phân tán (NFS và HDFS)
 
 | Thông tin | Nội dung |
 |---|---|
@@ -16,16 +16,16 @@
 
 ## 1. Đề bài chương 12
 
-**Lecture 12: Distributed File Systems** (slide 38–39, *Practical Programming Lab: Distributed File System Simulator*). Xây dựng mô phỏng hệ thống tệp phân tán dựa trên TCP socket gồm 1 máy chủ **VFS / Metadata Server** và **3 Client** (`CLIENT_1`, `CLIENT_2`, `CLIENT_3`) tích hợp đồng thời cơ chế của **NFS** và **HDFS**:
+Lecture 12, slide 38–39 (*Distributed File System Simulator*). Xây dựng mô phỏng hệ thống tệp phân tán chạy qua socket gồm 1 máy chủ quản lý VFS/Metadata và 3 client (`CLIENT_1`, `CLIENT_2`, `CLIENT_3`) với các phần chính:
 
-1. **NFS File Handle & VFS Lookup:** Sinh *opaque file handle* (dựa trên volume ID, inode, generation) và bảng tra cứu đường dẫn VFS.
-2. **Close-to-Open Caching & TTL Validation:** Bộ nhớ đệm tại client với thời gian sống TTL kiểm tra `mtime`; tự động hủy cache cũ khi `mtime` trên server thay đổi, chỉ đẩy dữ liệu sửa đổi lên server khi đóng file (`CLOSE`).
-3. **HDFS Chunk Slicing & 2x Replication Recovery:** Chia tệp thành các chunk lưu nhân bản 2x trên các thư mục `DataNode_1`, `DataNode_2`, `DataNode_3` kèm kiểm tra toàn vẹn CRC-32; tự động tái nhân bản khi có DataNode gặp sự cố.
-4. Ghi nhận nhật ký tương tác RPC giữa client và server ra màn hình console.
+1. Sinh File Handle mờ (*opaque file handle*) và bảng tra cứu đường dẫn VFS.
+2. Cài đặt bộ nhớ đệm phía client theo mô hình Close-to-Open kết hợp kiểm tra `mtime` theo thời gian sống TTL.
+3. Chia tệp thành các chunk lưu nhân bản 2 lần (2x) trên các thư mục DataNode giả lập và tự nhân bản lại khi có DataNode hỏng.
+4. In toàn bộ nhật ký gọi RPC giữa client và server ra màn hình.
 
-## 2. Cài đặt và chạy chương trình
+## 2. Cài đặt và chạy thử
 
-Cài [Python 3](https://www.python.org/downloads/) phiên bản 3.10 trở lên. Chương trình chỉ dùng thư viện chuẩn (`socket`, `socketserver`, `threading`, `json`, `zlib`, `hashlib`, `tempfile`).
+Cài [Python 3.10 trở lên](https://www.python.org/downloads/). Chương trình chỉ dùng thư viện chuẩn (`socket`, `socketserver`, `threading`, `json`, `zlib`, `hashlib`, `tempfile`).
 
 ```sh
 git clone https://github.com/n23dccn062-ngoctien/INT1405-Lab12.git
@@ -34,10 +34,10 @@ cd INT1405-Lab12
 
 | Mục đích | Windows | macOS và Linux |
 |---|---|---|
-| Chạy toàn bộ mô phỏng | `py demo.py` | `python3 demo.py` |
+| Chạy mô phỏng | `py demo.py` | `python3 demo.py` |
 | Chạy kiểm thử | `py -m unittest -v` | `python3 -m unittest -v` |
 
-## 3. Kiến trúc hệ thống (Socket RPC + VFS + HDFS)
+## 3. Kiến trúc máy chủ và 3 client qua TCP
 
 ```mermaid
 flowchart LR
@@ -49,39 +49,32 @@ flowchart LR
     S -->|"Re-replicate 2x"| D3["DataNode_3"]
 ```
 
-- [dfs_rpc.py](dfs_rpc.py): Lớp giao tiếp RPC qua TCP socket (`ThreadingRPCServer`, 4-byte length prefix + JSON UTF-8), xử lý đồng thời nhiều client.
-- [dfs_server.py](dfs_server.py): `DFSMetadataServer` quản lý `vfs_table`, `inodes` (`0x...` opaque handle), đồng hồ `mtime`, chia chunk (mặc định 16 byte trong demo), tính `CRC-32` và lưu file `chunk_<id>.bin` vào 3 thư mục DataNode trên đĩa. Khi `fail_datanode()` được gọi, server xóa dữ liệu node hỏng và sao chép lại các chunk thiếu sang DataNode khỏe mạnh để khôi phục mức nhân bản 2x.
-- [dfs_client.py](dfs_client.py): `DFSClient` triển khai bộ đệm cục bộ theo mô hình **Close-to-Open** (`open_file`, `read`, `write_local`, `close_file`). Trong thời gian TTL, `read()` trả ngay từ cache; khi TTL hết hạn, client gọi RPC `getattr` để đối chiếu `mtime` và chỉ tải lại dữ liệu khi `mtime` đổi.
+- [dfs_rpc.py](dfs_rpc.py): Phần khung RPC qua TCP (`ThreadingRPCServer`, đóng gói 4 byte độ dài kèm JSON UTF-8) để 3 client gọi đồng thời lên server trên cổng trống.
+- [dfs_server.py](dfs_server.py): `DFSMetadataServer` giữ bảng `vfs_table` ánh xạ đường dẫn sang handle dạng `0x...` (tính từ volume ID, inode và generation). Nội dung tệp được cắt thành từng chunk 16 byte, tính mã kiểm tra `CRC-32` và ghi thành file `chunk_<id>.bin` thật vào 2 trong 3 thư mục `DataNode_1`, `DataNode_2`, `DataNode_3`.
+- [dfs_client.py](dfs_client.py): `DFSClient` lưu bản sao tệp đọc về kèm thời điểm cache và `mtime`. Trong thời gian TTL, lệnh `read()` đọc thẳng từ bộ nhớ đệm cục bộ; khi hết TTL, client gọi `getattr` lên server đối chiếu lại `mtime`. Nếu `mtime` đổi, client hủy bản đệm cũ và tải dữ liệu mới. Khi ghi theo Close-to-Open, dữ liệu mới giữ tạm ở `write_local` và chỉ đẩy lên server khi gọi `close_file`.
 
-## 4. Báo cáo thiết kế (Design Report)
+## 4. Nhận xét về Close-to-Open TTL và phục hồi 2x
 
-- **NFS Opaque File Handle & Stateless Lookup:** Client dùng `LOOKUP(path)` một lần để nhận `FileHandle` (ví dụ `0x9B4E3F`), sau đó mọi thao tác `GETATTR`, `READ`, `WRITE` đều truyền trực tiếp `handle`, không phụ thuộc đường dẫn tên tệp.
-- **Đánh đổi của Close-to-Open + TTL:** Giảm đáng kể số lượng RPC đọc lặp lại nhờ phục vụ từ cache cục bộ trong khoảng TTL. Nếu có client khác sửa và `CLOSE` trong lúc TTL chưa hết, dữ liệu cũ tạm thời vẫn tồn tại tối đa đến hết cửa sổ TTL; ngay khi TTL hết, kiểm tra `mtime` phát hiện sai lệch và hủy cache ngay lập tức.
-- **HDFS 2x Replication & Tự phục hồi:** Chia nhỏ tệp thành các chunk độc lập cho phép phân tán lưu trữ trên nhiều DataNode. Khi `DataNode_2` sập, `HDFS_MASTER` định vị các chunk chỉ còn 1 bản sao (trên `DataNode_1` hoặc `DataNode_3`) và nhân bản bù sang node còn lại để khôi phục 2x replication mà không gián đoạn thao tác đọc của client.
+Khi client đọc lặp lại trong khoảng TTL, việc không phải gửi `READ` hay `GETATTR` lên server giúp giảm hẳn lượng gói tin qua mạng. Nhược điểm là nếu một client khác vừa sửa và đóng tệp trong lúc TTL của client đọc vẫn còn hiệu lực, client đọc vẫn tạm thời thấy bản cũ cho đến khi TTL hết hạn và kích hoạt kiểm tra `mtime`.
 
-## 5. Kết quả thực nghiệm và ảnh chụp màn hình
+Ở phần lưu trữ chunk, khi `DataNode_2` gặp sự cố (thư mục lưu trữ bị xóa), hàm `fail_datanode` tự tìm các chunk bị giảm xuống còn 1 bản sao rồi sao chép bù sang `DataNode_1` hoặc `DataNode_3` để khôi phục lại mức nhân bản 2x, nhờ vậy client vẫn ghép và đọc lại toàn bộ tệp nguyên vẹn.
 
-[demo.py](demo.py) chạy 2 kịch bản (log đầy đủ tại [demo_trace.txt](results/demo_trace.txt)):
+## 5. Kết quả chạy thử
 
-1. **NFS File Handle, Close-to-Open & TTL Validation:** `CLIENT_1` lấy handle `0x9B4E3F` cho `/docs/file.txt`, mở và cache ở `mtime=17000050`; `CLIENT_2` sửa cục bộ rồi `CLOSE` đẩy lên `mtime=17000100`; sau khi hết TTL, `CLIENT_1` kiểm tra lại `mtime`, hủy cache cũ và đọc đúng `'Updated by CLIENT_2'`.
+Trong [demo.py](demo.py), em thử nghiệm cả phần NFS và HDFS qua TCP socket (bản ghi đầy đủ ở [demo_trace.txt](results/demo_trace.txt)):
+
+1. **NFS File Handle và Close-to-Open TTL:** `CLIENT_1` tra `/docs/file.txt` nhận handle `0x9B4E3F`, mở tệp ở `mtime=17000050` và đọc trúng cache trong lúc TTL còn hạn. Tiếp đó `CLIENT_2` sửa nội dung và gọi `CLOSE` đẩy `mtime` lên `17000100`. Sau khi chờ qua 0,2 giây hết TTL, `CLIENT_1` gọi `READ` thì phát hiện `17000100 != 17000050`, tự hủy cache và đọc được `'Updated by CLIENT_2'`.
 
 ![Trace NFS File Handle và Close-to-Open TTL](screenshots/01_nfs_close_to_open.png)
 
-2. **HDFS Chunk Slicing & 2x Failure Recovery:** `CLIENT_3` ghi `/data/report.log` được cắt thành 3 chunk (`106`, `107`, `108`) nhân bản 2x. Khi tắt `DataNode_2`, Master tự động tái nhân bản toàn bộ 4 chunk bị ảnh hưởng (`103`, `104`, `106`, `107`) sang `DataNode_1`/`DataNode_3` và `CLIENT_1` đọc lại toàn vẹn chuỗi dữ liệu.
+2. **HDFS cắt chunk và phục hồi khi mất DataNode_2:** `CLIENT_3` ghi tệp `/data/report.log`, server chia thành 3 chunk `106`, `107`, `108` lưu 2x trên 3 DataNode. Khi đánh sập `DataNode_2`, Master tự nhân bản bù 4 chunk bị ảnh hưởng (`103`, `104`, `106`, `107`) để khôi phục 2x và `CLIENT_1` đọc lại nguyên vẹn chuỗi dữ liệu ban đầu.
 
-![Trace HDFS 2x Replication và Failure Recovery](screenshots/02_hdfs_replication_recovery.png)
+![Trace HDFS cắt chunk và phục hồi DataNode](screenshots/02_hdfs_replication_recovery.png)
 
-## 6. Kiểm thử
+## 6. Kiểm thử và phạm vi mô phỏng
 
-[5 unit tests](test_lab12.py) kiểm tra đầy đủ: tạo opaque file handle & VFS lookup, cơ chế buffering trước khi `CLOSE`, hết hạn TTL & hủy cache (dùng `FakeClock` xác định), chia chunk + lưu file thật trên đĩa 2x, và khôi phục dữ liệu + checksum khi DataNode sập. Tất cả đều PASS ([unit_tests.txt](results/unit_tests.txt) · [Workflow macOS](.github/workflows/macos.yml)).
+Em viết [5 kiểm thử](test_lab12.py) kiểm tra tạo File Handle và tra cứu VFS, giữ đệm trước khi `CLOSE`, hết hạn TTL dùng `FakeClock` để không phụ thuộc đồng hồ hệ thống, kiểm tra file chunk ghi thật trên đĩa 2x, và kiểm tra lỗi khi số DataNode sống giảm xuống dưới 2. Tất cả đều đạt ([unit_tests.txt](results/unit_tests.txt) · [Workflow macOS](.github/workflows/macos.yml)).
 
-![Kết quả unit tests](screenshots/03_unit_tests.png)
+![Kết quả kiểm thử](screenshots/03_unit_tests.png)
 
-## 7. Đối chiếu Rubric chấm điểm
-
-| Tiêu chí Rubric | Trọng số | Phần cài đặt tương ứng |
-|---|---:|---|
-| NFS File Handle & RPC VFS Lookup Implementation | 30% | `DFSMetadataServer._make_handle`, `lookup`, `vfs_table` trong [dfs_server.py](dfs_server.py) |
-| Close-to-Open Caching & TTL Attribute Validation | 30% | `DFSClient.read`, `write_local`, `close_file` trong [dfs_client.py](dfs_client.py) |
-| HDFS Chunk Slicing & Replication Recovery | 25% | `_store_chunks`, `fail_datanode`, CRC-32 check trong [dfs_server.py](dfs_server.py) |
-| Code Quality, Documentation & Design Report | 15% | Kiến trúc socket RPC sạch sẽ ([dfs_rpc.py](dfs_rpc.py)), [demo_trace.txt](results/demo_trace.txt), [README.md](README.md) |
+Kích thước chunk được đặt nhỏ (16 byte) để dễ quan sát quá trình chia cắt chuỗi trên console, còn thư mục các DataNode tạo tạm bằng `TemporaryDirectory` nên sẽ tự dọn sạch sau khi đóng server.
