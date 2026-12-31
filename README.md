@@ -12,6 +12,8 @@
 | Email | n23dccn062@student.ptithcm.edu.vn |
 | Giảng viên | Lê Hà Thanh |
 
+**[Bài làm câu hỏi cuối Lecture 12 (PDF)](Cau_hoi_lecture12.pdf)**
+
 ## 1. Đề bài chương 12
 
 **Lecture 12: Distributed File Systems** (slide 38–39, *Practical Programming Lab: Distributed File System Simulator*). Xây dựng mô phỏng hệ thống tệp phân tán dựa trên TCP socket gồm 1 máy chủ **VFS / Metadata Server** và **3 Client** (`CLIENT_1`, `CLIENT_2`, `CLIENT_3`) tích hợp đồng thời cơ chế của **NFS** và **HDFS**:
