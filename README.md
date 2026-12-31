@@ -110,12 +110,12 @@ INT1405-Lab12/
 ├── dfs_rpc.py               # TCP socket framing và ThreadingRPCServer
 ├── dfs_server.py            # VFS lookup, opaque handle, chunk 2x và phục hồi DataNode
 ├── dfs_client.py            # DFSClient với bộ nhớ đệm Close-to-Open và TTL
-├── demo.py                  # Chạy minh họa 3 client qua socket và sự cố DataNode_2
+├── demo.py                  # Chạy 9 kịch bản NFS Close-to-Open, TTL, CRC-32 và HDFS 2x
 ├── test_lab12.py            # 9 kiểm thử NFS handle, TTL, Close-to-Open và HDFS 2x
 ├── results/
 │   ├── demo_trace.txt       # Nhật ký chạy demo.py
 │   └── unit_tests.txt       # Nhật ký chạy 9 kiểm thử
-├── screenshots/             # 4 ảnh chụp kết quả trong terminal
+├── screenshots/             # 6 ảnh chụp kết quả trong terminal
 ├── Cau_hoi_lecture12.pdf    # Bài làm câu hỏi cuối Lecture 12
 ├── .github/workflows/macos.yml
 └── README.md
@@ -164,6 +164,22 @@ Khi đọc chunk, server thử bản sao kế tiếp nếu tệp bị thiếu ho
 ![Hai client cùng sửa một tệp](screenshots/04_dirty_cache.png)
 
 Các ảnh chụp terminal hiển thị từng đoạn của [nhật ký demo](results/demo_trace.txt) và [nhật ký kiểm thử](results/unit_tests.txt).
+
+### Kiểm tra TTL không đổi, cô lập bản nháp và lỗi CRC-32
+
+- **Đọc trong TTL và hết TTL khi `mtime` không đổi:** lần đọc trong hạn trúng cache; khi hết hạn, client kiểm tra lại `mtime` (`17000050 == 17000050`), làm mới TTL mà không tải lại nội dung và trúng cache ở lần kế tiếp.
+- **Cô lập bản nháp trước `CLOSE`:** `C1` thấy ngay `'v2-draft'` trong bộ đệm cục bộ, còn `C2` dù hết TTL vẫn chỉ thấy `'v1-server'` cho tới khi `C1` gọi `close_file`.
+- **Lỗi bit CRC-32:** làm hỏng 1 byte của `DataNode_3/chunk_107.bin`, thao tác đọc tự chuyển sang `DataNode_1` vẫn khớp dữ liệu gốc; khi cả hai bản sao đều hỏng, server báo `chunk 107 unavailable or corrupted`.
+
+![Kiểm tra TTL, cô lập bản nháp và CRC-32](screenshots/05_ttl_and_crc.png)
+
+### Tắt hai DataNode, ngoại lệ RPC và dọn chunk cũ khi ghi đè
+
+- **Tắt hai DataNode và phục hồi 2x:** tắt `DataNode_2` rồi tắt thêm `DataNode_1`, đọc tệp hiện có vẫn đúng nhưng ghi mới bị từ chối do chỉ còn 1 node sống; khi bật lại `DataNode_2`, master tự chép bù `6` chunk lành về đủ 2 bản sao (`chunk 107` đã hỏng cả hai bản ở mục trước nên được bỏ qua).
+- **Ngoại lệ RPC:** tra cứu đường dẫn thiếu (`/missing`), gọi `getattr` với handle giả (`0xBAD000`), hoặc truyền `mtime_step` bằng `0` / `-5` đều trả về `RPCError`.
+- **Ghi đè tệp nhiều chunk:** ghi đè tệp `[114, 115, 116]` bằng chuỗi ngắn tạo chunk `[117]`, các chunk cũ bị xóa sạch cả trong metadata lẫn tệp `.bin` trên đĩa.
+
+![Phục hồi hai DataNode, ngoại lệ RPC và dọn chunk cũ](screenshots/06_recovery_and_cleanup.png)
 
 ### Kết quả unittest
 

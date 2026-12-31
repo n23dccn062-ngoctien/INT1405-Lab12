@@ -1,7 +1,7 @@
-VFS/HDFS Metadata Server PID=7860 listening on ('127.0.0.1', 61760)
-CLIENT_1 PID=11324
-CLIENT_2 PID=21724
-CLIENT_3 PID=23128
+VFS/HDFS Metadata Server PID=17876 listening on ('127.0.0.1', 55989)
+CLIENT_1 PID=17504
+CLIENT_2 PID=22904
+CLIENT_3 PID=17180
 1. NFS File Handle, Close-to-Open & TTL Cache Validation
 [CLIENT_1] LOOKUP path='/docs/file.txt' -> Obtained FileHandle 0x9B4E3F.
 [CLIENT_1] WRITE (buffered locally) FileHandle 0x9B4E3F -> 'Initial v1'
@@ -44,3 +44,66 @@ Chunk 108 -> replicas=['DataNode_3', 'DataNode_1'], size=11B
 [CLIENT_1] CLOSE rejected: Write conflict: expected mtime 17000100, current 17000200
 [CLIENT_3] OPEN -> Fetched Attributes (mtime=17000200). Cached locally.
 After TTL: C1 retains 'draft C1', new OPEN on C3 sees 'published C2'
+
+4. TTL Cache Hit and Unchanged mtime Re-validation
+[C1] LOOKUP path='/docs/stable.txt' -> Obtained FileHandle 0x9B4E3F.
+[C1] WRITE (buffered locally) FileHandle 0x9B4E3F -> 'stable-v1'
+[C1] CLOSE -> Flushed dirty buffer to server (FileHandle 0x9B4E3F, mtime=17000050, chunks=[102]).
+[C1] READ -> Cache HIT (TTL valid, mtime=17000050) -> 'stable-v1'
+[C1] READ -> TTL expired. Re-validated mtime (17000050 == 17000050). Cache valid.
+[C1] READ -> Cache HIT (TTL valid, mtime=17000050) -> 'stable-v1'
+
+5. Dirty Local Buffer Isolation Before CLOSE
+[C1] LOOKUP path='/docs/draft.txt' -> Obtained FileHandle 0x572C73.
+[C1] WRITE (buffered locally) FileHandle 0x572C73 -> 'v1-server'
+[C1] CLOSE -> Flushed dirty buffer to server (FileHandle 0x572C73, mtime=17000100, chunks=[104]).
+[C2] OPEN -> Fetched Attributes (mtime=17000100). Cached locally.
+[C1] WRITE (buffered locally) FileHandle 0x572C73 -> 'v2-draft'
+C1 reads local draft: 'v2-draft'
+[C2] READ -> TTL expired. Re-validated mtime (17000100 == 17000100). Cache valid.
+C2 after TTL before C1 CLOSE: 'v1-server'
+[C1] CLOSE -> Flushed dirty buffer to server (FileHandle 0x572C73, mtime=17000150, chunks=[105]).
+[C2] READ -> TTL expired. Re-validated mtime (17000150 != 17000100). Local cache invalidated!
+C2 after TTL after C1 CLOSE: 'v2-draft'
+
+6. Corrupted Chunk CRC-32 Failover
+[C3] LOOKUP path='/data/crc.txt' -> Obtained FileHandle 0xBFB18A.
+[C3] WRITE (buffered locally) FileHandle 0xBFB18A -> 'CRC-Block-01--CRC-Block-02--CRC-End!'
+[C3] CLOSE -> Flushed dirty buffer to server (FileHandle 0xBFB18A, mtime=17000200, chunks=[107, 108, 109]).
+Corrupted DataNode_3/chunk_107.bin -> fallback to DataNode_1, match=True
+Both DataNode_3 and DataNode_1 corrupted -> RPCError: chunk 107 unavailable or corrupted
+
+7. Double DataNode Failure and Recovery Repair
+[C3] LOOKUP path='/data/ha.txt' -> Obtained FileHandle 0x3CCE31.
+[C3] WRITE (buffered locally) FileHandle 0x3CCE31 -> 'HA-Block-01--HA-Block-02'
+[C3] CLOSE -> Flushed dirty buffer to server (FileHandle 0x3CCE31, mtime=17000250, chunks=[111, 112]).
+[HDFS_MASTER] Chunk 102: DataNode_1 -> DataNode_3 (2x restored).
+[HDFS_MASTER] Chunk 105: DataNode_1 -> DataNode_3 (2x restored).
+[HDFS_MASTER] Chunk 108: DataNode_3 -> DataNode_1 (2x restored).
+[HDFS_MASTER] Chunk 109: DataNode_1 -> DataNode_3 (2x restored).
+[HDFS_MASTER] Chunk 111: DataNode_1 -> DataNode_3 (2x restored).
+After DataNode_2 down, alive=['DataNode_1', 'DataNode_3']
+After DataNode_1 down, existing file read OK=True
+1 alive node left, WRITE rejected: insufficient alive DataNodes for 2x replication
+[HDFS_MASTER] Chunk 102: DataNode_3 -> DataNode_2 (2x restored).
+[HDFS_MASTER] Chunk 105: DataNode_3 -> DataNode_2 (2x restored).
+[HDFS_MASTER] Chunk 108: DataNode_3 -> DataNode_2 (2x restored).
+[HDFS_MASTER] Chunk 109: DataNode_3 -> DataNode_2 (2x restored).
+[HDFS_MASTER] Chunk 111: DataNode_3 -> DataNode_2 (2x restored).
+[HDFS_MASTER] Chunk 112: DataNode_3 -> DataNode_2 (2x restored).
+Recovered DataNode_2 -> repaired=6 healthy chunks, alive=['DataNode_2', 'DataNode_3']
+
+8. Missing Path, Invalid Handle, and mtime_step Guards
+lookup('/missing', False) -> RPCError: path not found: /missing
+getattr('0xBAD000') -> RPCError: invalid handle: 0xBAD000
+write(h1, 'x', mtime_step=0) -> RPCError: mtime_step must be a positive integer
+write(h1, 'x', mtime_step=-5) -> RPCError: mtime_step must be a positive integer
+
+9. Multi-Chunk Overwrite and Old Chunk Cleanup
+[C1] LOOKUP path='/data/overwrite.log' -> Obtained FileHandle 0x97760E.
+[C1] WRITE (buffered locally) FileHandle 0x97760E -> 'First-Version-01--First-Version-02--End'
+[C1] CLOSE -> Flushed dirty buffer to server (FileHandle 0x97760E, mtime=17000300, chunks=[114, 115, 116]).
+[C1] WRITE (buffered locally) FileHandle 0x97760E -> 'Short-v2'
+[C1] CLOSE -> Flushed dirty buffer to server (FileHandle 0x97760E, mtime=17000350, chunks=[117]).
+Old chunks=[114, 115, 116] -> New chunks=[117]
+Old chunks in metadata=[], old .bin files on disk=[]
